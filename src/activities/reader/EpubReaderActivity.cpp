@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -48,6 +49,7 @@
 #include "ReaderToolbarUi.h"
 #include "ReaderUtils.h"
 #include "ReadingEstimate.h"
+#include "ReadingStats.h"
 #include "RecentBooksStore.h"
 #include "SdCardFont.h"
 #include "SdCardFontSystem.h"
@@ -1478,9 +1480,19 @@ void EpubReaderActivity::recordPageTurn(const bool isForwardTurn) {
   // Only sample within the main text (skip fast-clicked cover/title/copyright/TOC front matter).
   const bool inBodyText = currentSpineIndex >= bodyStartSpine;
   if (isForwardTurn && !automaticPageTurnActive && inBodyText) {
+    // Reading stats: every manual in-body forward turn counts as a page read; time is only
+    // accumulated from validated intervals so idle gaps and rapid flipping don't inflate it.
+    {
+      auto& stats = ReadingStats::current();
+      stats.sessionPages++;
+      stats.lifetimePages++;
+    }
     if (lastForwardTurnTime != 0UL) {
       const unsigned long delta = now - lastForwardTurnTime;
       if (ReadingEstimate::isValidSample(delta)) {
+        auto& stats = ReadingStats::current();
+        stats.sessionMs += static_cast<uint32_t>(delta);
+        stats.lifetimeMs += delta;
         if (!speedWarmedUp) {
           // Buffer the warm-up window, then seed the average from its median (robust to an odd first page).
           if (warmupCount < ReadingEstimate::WARMUP_SAMPLES) {
@@ -2079,7 +2091,22 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
                  ? currentPageVisibleOffset
                  : section->getVisibleTextOffsetForPage(static_cast<uint16_t>(currentPage));
   }
-  return EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  const bool ok = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
+  // Persist reading stats for the sleep screens (same throttled cadence as progress saves).
+  ReadingStats::save(ReadingStats::current());
+  // Persist the running reading speed (global) so the sleep screen can show a time-left estimate.
+  // Piggybacks on progress saves, which are already throttled, so it adds no extra SD churn.
+  if (readingSpeedSamples > 0) {
+    HalFile rs;
+    if (Storage.openFileForWrite("ERS", "/.crosspoint/readspeed.bin", rs)) {
+      uint8_t buf[6];
+      memcpy(buf, &msPerPageEma, sizeof(float));
+      buf[4] = static_cast<uint8_t>(readingSpeedSamples & 0xFF);
+      buf[5] = static_cast<uint8_t>((readingSpeedSamples >> 8) & 0xFF);
+      rs.write(buf, sizeof(buf));
+    }
+  }
+  return ok;
 }
 
 void EpubReaderActivity::rememberCurrentContentOffset() {

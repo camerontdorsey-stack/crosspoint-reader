@@ -22,10 +22,14 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <vector>
 
+#include "BigDigits.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "ReadingStats.h"
 #include "activities/reader/ReaderUtils.h"
+#include "activities/reader/ReadingEstimate.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
@@ -681,6 +685,17 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   }
 }
 
+// Map the sleep-info rotation setting onto reader orientation values for applyOrientation().
+uint8_t sleepInfoOrientation() {
+  switch (SETTINGS.sleepInfoRotation) {
+    case CrossPointSettings::SLEEP_INFO_ROT_LANDSCAPE_CW:
+      return CrossPointSettings::ORIENTATION::LANDSCAPE_CW;
+    case CrossPointSettings::SLEEP_INFO_ROT_LANDSCAPE_CCW:
+      return CrossPointSettings::ORIENTATION::LANDSCAPE_CCW;
+    default:
+      return CrossPointSettings::ORIENTATION::PORTRAIT;
+  }
+}
 }  // namespace
 
 void SleepActivity::onEnter() {
@@ -739,6 +754,10 @@ void SleepActivity::onEnter() {
   switch (SETTINGS.sleepScreen) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
       return renderBlankSleepScreen();
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::FRONTISPIECE):
+      return renderFrontispieceSleepScreen();
+    case (CrossPointSettings::SLEEP_SCREEN_MODE::DASHBOARD):
+      return renderDashboardSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM):
       return renderCustomSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::COVER):
@@ -846,6 +865,9 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   const float cropY = placement.cropY;
 
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
+  // Resolve the optional "now reading" pane content before any heavy rendering.
+  if (!preserveBackground) loadSleepInfoIfEnabled();
+
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
   if (!preserveBackground) renderer.clearScreen();
 
@@ -872,6 +894,9 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
     overlayGrayCover = nullptr;
     return;
   }
+
+  // Overlay the pane after the filter so it isn't inverted along with the wallpaper.
+  if (!preserveBackground) drawSleepInfoPane();
 
   const bool absolute = hasGreyscale && renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported();
   const BwFrameKeeper bwFrame(renderer, hasGreyscale && !absolute);
@@ -912,6 +937,8 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
         ready = false;
         break;
       }
+      // The visible frame is the gray buffer, so bake the pane into both gray planes too.
+      if (!preserveBackground) drawSleepInfoPane();
       if (plane == GfxRenderer::GRAYSCALE_LSB)
         renderer.copyGrayscaleLsbBuffers();
       else
@@ -1114,5 +1141,331 @@ void SleepActivity::renderLastScreenSleepScreen() const {
 
 void SleepActivity::renderBlankSleepScreen() const {
   renderer.clearScreen();
+  renderer.displayBuffer(kSleepClean);
+}
+
+void SleepActivity::loadSleepInfoIfEnabled(const bool force) const {
+  infoTitle.clear();
+  infoAuthor.clear();
+
+  // Reading stats are independent of the open book; the typographic sleep modes show them even
+  // with no book in flight.
+  ReadingStats::Stats stats;
+  if (ReadingStats::load(stats)) {
+    infoSessionMin = static_cast<long>(stats.sessionMs / 60000UL);
+    infoLifetimeMin = static_cast<long>(stats.lifetimeMs / 60000ULL);
+    infoSessionPages = stats.sessionPages;
+    infoLifetimePages = stats.lifetimePages;
+  }
+
+  if ((!force && SETTINGS.sleepInfoPane == CrossPointSettings::SLEEP_INFO_PANE_OFF) || APP_STATE.openEpubPath.empty()) {
+    return;
+  }
+  // v1 reads metadata from EPUBs only; TXT/XTC simply show no pane.
+  if (!FsHelpers::hasEpubExtension(APP_STATE.openEpubPath)) {
+    return;
+  }
+  auto epubPtr = makeUniqueNoThrow<Epub>(APP_STATE.openEpubPath, "/.crosspoint");
+  if (!epubPtr) {
+    LOG_ERR("SLP", "OOM: info pane EPUB");
+    return;
+  }
+  Epub& epub = *epubPtr;
+  if (!epub.load(true, true)) {  // metadata only — skip CSS and spine bodies
+    LOG_DBG("SLP", "Info pane: epub metadata load failed");
+    return;
+  }
+  infoTitle = epub.getTitle();
+
+  // Pages/time remaining, derived from the saved progress cache plus the persisted reading speed.
+  infoPagesLeft = -1;
+  infoMinutesLeft = -1;
+
+  // Read saved progress. Layout (see EpubReaderActivity::onEnter): [0,1]=spine, [2,3]=current page,
+  // [4,5]=chapter page count.
+  uint16_t spineIndex = 0, curPage = 0, chapterTotal = 0;
+  bool haveProgress = false;
+  HalFile pf;
+  if (Storage.openFileForRead("SLP", epub.getCachePath() + "/progress.bin", pf)) {
+    uint8_t data[6];
+    if (pf.read(data, 6) == 6) {
+      spineIndex = static_cast<uint16_t>(data[0] + (data[1] << 8));
+      curPage = static_cast<uint16_t>(data[2] + (data[3] << 8));
+      chapterTotal = static_cast<uint16_t>(data[4] + (data[5] << 8));
+      if (curPage == UINT16_MAX) curPage = 0;  // resume sentinel, treat as start
+      haveProgress = true;
+    }
+  }
+
+  // Second line: the current chapter's title (when selected and resolvable), otherwise the author.
+  if (SETTINGS.sleepInfoSecondary == CrossPointSettings::SLEEP_INFO_SECONDARY_CHAPTER && haveProgress) {
+    const int tocIndex = epub.getTocIndexForSpineIndex(spineIndex);
+    if (tocIndex != -1) {
+      infoAuthor = epub.getTocItem(tocIndex).title;
+    }
+  }
+  if (infoAuthor.empty()) {
+    infoAuthor = epub.getAuthor();
+  }
+
+  if (chapterTotal == 0) {
+    return;  // no usable page metrics; pane still shows title + second line
+  }
+
+  if (haveProgress && chapterTotal > 0) {
+    const float chapFrac = static_cast<float>(curPage + 1) / static_cast<float>(chapterTotal);
+    infoProgressPct = static_cast<int>(epub.calculateProgress(spineIndex, chapFrac) * 100.0f + 0.5f);
+    if (infoProgressPct < 0) infoProgressPct = 0;
+    if (infoProgressPct > 100) infoProgressPct = 100;
+  }
+
+  const int curPage1 = static_cast<int>(curPage) + 1;
+  const float chapterLeft = ReadingEstimate::chapterPagesLeft(curPage1, chapterTotal);
+  float pagesLeft = chapterLeft;
+  if (SETTINGS.sleepInfoReference == CrossPointSettings::SLEEP_INFO_REF_BOOK) {
+    // Extrapolate whole-book pages from this chapter's byte-span share (same model as the reader).
+    const float chapFrac = static_cast<float>(curPage1) / static_cast<float>(chapterTotal);
+    const float bookProgressPct = epub.calculateProgress(spineIndex, chapFrac) * 100.0f;
+    const float span = epub.calculateProgress(spineIndex, 1.0f) - epub.calculateProgress(spineIndex, 0.0f);
+    pagesLeft = ReadingEstimate::bookPagesLeft(chapterLeft, chapterTotal, span, bookProgressPct);
+  }
+  infoPagesLeft = static_cast<int>(pagesLeft + 0.5f);
+
+  // Reading speed (global), persisted by the reader on each progress save, enables the time estimate.
+  HalFile rs;
+  if (Storage.openFileForRead("SLP", "/.crosspoint/readspeed.bin", rs)) {
+    uint8_t buf[6];
+    if (rs.read(buf, 6) == 6) {
+      float msPerPage = 0.0f;
+      memcpy(&msPerPage, buf, sizeof(float));
+      const uint16_t samples = static_cast<uint16_t>(buf[4] + (buf[5] << 8));
+      if (samples >= ReadingEstimate::MIN_SAMPLES && msPerPage > 0.0f) {
+        infoMinutesLeft = ReadingEstimate::minutesLeft(msPerPage, pagesLeft);
+      }
+    }
+  }
+}
+
+void SleepActivity::drawSleepInfoPane() const {
+  if (infoTitle.empty()) {
+    return;
+  }
+  // Draw in the sleep-info rotation (wallpaper art has its own orientation). Restored below.
+  ReaderUtils::applyOrientation(renderer, sleepInfoOrientation());
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+
+  // "Ticket stub": a full-width opaque band, separated from the wallpaper by a 2px rule.
+  // Position (top/bottom) follows the existing pane-position setting.
+  constexpr int titleFont = UI_10_FONT_ID;
+  constexpr int bodyFont = SMALL_FONT_ID;
+  constexpr int padX = 20;
+  constexpr int padY = 12;
+  constexpr int lineGap = 6;
+  constexpr int ruleH = 2;
+
+  const int titleH = renderer.getLineHeight(titleFont);
+  const int bodyH = renderer.getLineHeight(bodyFont);
+  const bool haveStats = infoLifetimePages > 0;
+  const int rows = haveStats ? 3 : 2;
+  const int bandH = 2 * padY + titleH + bodyH + (haveStats ? bodyH : 0) + (rows - 1) * lineGap + ruleH;
+  const bool top = SETTINGS.sleepInfoPanePosition == CrossPointSettings::SLEEP_INFO_PANE_TOP;
+  const int bandY = top ? 0 : screenH - bandH;
+
+  renderer.fillRect(0, bandY, screenW, bandH, false);  // white band
+  // Rule on the inner edge (between band and wallpaper).
+  renderer.fillRect(0, top ? bandY + bandH - ruleH : bandY, screenW, ruleH, true);
+
+  int y = bandY + padY + (top ? 0 : ruleH);
+  const int maxW = screenW - 2 * padX;
+
+  // Row 1: title left (bold), book percent right.
+  std::string pctStr = (infoProgressPct >= 0) ? std::to_string(infoProgressPct) + "%" : "";
+  const int pctW = pctStr.empty() ? 0 : renderer.getTextWidth(titleFont, pctStr.c_str(), EpdFontFamily::BOLD);
+  const std::string title =
+      renderer.truncatedText(titleFont, infoTitle.c_str(), maxW - pctW - (pctW ? padX : 0), EpdFontFamily::BOLD);
+  renderer.drawText(titleFont, padX, y, title.c_str(), true, EpdFontFamily::BOLD);
+  if (!pctStr.empty()) {
+    renderer.drawText(titleFont, screenW - padX - pctW, y, pctStr.c_str(), true, EpdFontFamily::BOLD);
+  }
+  y += titleH + lineGap;
+
+  // Row 2: author/chapter left, pages/time-left right (per the existing content settings).
+  std::string metric;
+  const bool refBook = SETTINGS.sleepInfoReference == CrossPointSettings::SLEEP_INFO_REF_BOOK;
+  const uint8_t content = SETTINGS.sleepInfoContent;
+  const bool wantPages =
+      content == CrossPointSettings::SLEEP_INFO_PAGES || content == CrossPointSettings::SLEEP_INFO_BOTH;
+  const bool wantTime =
+      content == CrossPointSettings::SLEEP_INFO_TIME || content == CrossPointSettings::SLEEP_INFO_BOTH;
+  if (wantPages && infoPagesLeft >= 0) {
+    const StrId suffix = (infoPagesLeft == 1)
+                             ? (refBook ? StrId::STR_PAGE_LEFT_IN_BOOK : StrId::STR_PAGE_LEFT_IN_CHAPTER)
+                             : (refBook ? StrId::STR_PAGES_LEFT_IN_BOOK : StrId::STR_PAGES_LEFT_IN_CHAPTER);
+    metric = std::to_string(infoPagesLeft) + " " + I18N.get(suffix);
+  }
+  if (wantTime && infoMinutesLeft >= 0) {
+    const StrId suffix = refBook ? StrId::STR_MIN_LEFT_IN_BOOK : StrId::STR_MIN_LEFT_IN_CHAPTER;
+    if (!metric.empty()) metric += "  ";
+    metric += "~" + std::to_string(infoMinutesLeft) + " " + I18N.get(suffix);
+  }
+  const int metricW = metric.empty() ? 0 : renderer.getTextWidth(bodyFont, metric.c_str());
+  const std::string author =
+      renderer.truncatedText(bodyFont, infoAuthor.c_str(), maxW - metricW - (metricW ? padX : 0));
+  renderer.drawText(bodyFont, padX, y, author.c_str());
+  if (!metric.empty()) {
+    renderer.drawText(bodyFont, screenW - padX - metricW, y, metric.c_str());
+  }
+  y += bodyH + lineGap;
+
+  // Row 3: reading stats (session left, all-time right). Omitted until any stats exist.
+  if (haveStats) {
+    std::string session = ReadingStats::formatDuration(infoSessionMin < 0 ? 0 : infoSessionMin) + " · " +
+                          std::to_string(infoSessionPages) + " pages today";
+    std::string lifetime = ReadingStats::formatDuration(infoLifetimeMin) + " all time";
+    const int lifeW = renderer.getTextWidth(bodyFont, lifetime.c_str());
+    session = renderer.truncatedText(bodyFont, session.c_str(), maxW - lifeW - padX);
+    renderer.drawText(bodyFont, padX, y, session.c_str());
+    renderer.drawText(bodyFont, screenW - padX - lifeW, y, lifetime.c_str());
+  }
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+}
+
+namespace {
+// Shared helpers for the typographic sleep modes.
+void drawCenteredText(GfxRenderer& renderer, const int fontId, const int y, const std::string& text,
+                      const EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
+  const int w = renderer.getTextWidth(fontId, text.c_str(), style);
+  renderer.drawText(fontId, (renderer.getScreenWidth() - w) / 2, y, text.c_str(), true, style);
+}
+}  // namespace
+
+void SleepActivity::renderFrontispieceSleepScreen() const {
+  loadSleepInfoIfEnabled(/*force=*/true);
+  ReaderUtils::applyOrientation(renderer, sleepInfoOrientation());
+  renderer.clearScreen();
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+
+  // Double-rule frame, fine-press style.
+  renderer.drawRect(16, 16, screenW - 32, screenH - 32, 2, true);
+  renderer.drawRect(24, 24, screenW - 48, screenH - 48, 1, true);
+
+  const int contentW = screenW - 120;
+  int y = screenH / 5;
+
+  if (!infoTitle.empty()) {
+    const std::string title =
+        renderer.truncatedText(NOTOSANS_18_FONT_ID, infoTitle.c_str(), contentW, EpdFontFamily::BOLD);
+    drawCenteredText(renderer, NOTOSANS_18_FONT_ID, y, title, EpdFontFamily::BOLD);
+    y += renderer.getLineHeight(NOTOSANS_18_FONT_ID) + 16;
+    if (!infoAuthor.empty()) {
+      const std::string author = renderer.truncatedText(NOTOSANS_14_FONT_ID, infoAuthor.c_str(), contentW);
+      drawCenteredText(renderer, NOTOSANS_14_FONT_ID, y, author);
+      y += renderer.getLineHeight(NOTOSANS_14_FONT_ID) + 28;
+    }
+  } else {
+    drawCenteredText(renderer, NOTOSANS_18_FONT_ID, y, "CrossPoint", EpdFontFamily::BOLD);
+    y += renderer.getLineHeight(NOTOSANS_18_FONT_ID) + 28;
+  }
+
+  // Ornament.
+  renderer.fillRect(screenW / 2 - 5, y + 5, 10, 10, true);
+  y += 40;
+
+  if (infoProgressPct >= 0) {
+    drawCenteredText(renderer, SMALL_FONT_ID, y, std::to_string(infoProgressPct) + "% COMPLETE");
+    y += renderer.getLineHeight(SMALL_FONT_ID) + 14;
+    // Thin framed progress bar.
+    const int barW = contentW;
+    const int barX = (screenW - barW) / 2;
+    renderer.drawRect(barX, y, barW, 10, 1, true);
+    renderer.fillRect(barX, y, barW * infoProgressPct / 100, 10, true);
+    y += 28;
+  }
+  if (infoMinutesLeft >= 0) {
+    drawCenteredText(renderer, SMALL_FONT_ID, y, "~" + ReadingStats::formatDuration(infoMinutesLeft) + " left");
+    y += renderer.getLineHeight(SMALL_FONT_ID) + 16;
+  }
+
+  // Stats block anchored above the footer.
+  int statsY = screenH - 150;
+  renderer.fillRect(60, statsY, screenW - 120, 1, true);
+  statsY += 16;
+  if (infoLifetimePages > 0) {
+    drawCenteredText(renderer, SMALL_FONT_ID, statsY,
+                     "Today " + ReadingStats::formatDuration(infoSessionMin < 0 ? 0 : infoSessionMin) + " · " +
+                         std::to_string(infoSessionPages) + " pages");
+    statsY += renderer.getLineHeight(SMALL_FONT_ID) + 8;
+    drawCenteredText(renderer, SMALL_FONT_ID, statsY,
+                     "All time " + ReadingStats::formatDuration(infoLifetimeMin) + " · " +
+                         std::to_string(infoLifetimePages) + " pages");
+    statsY += renderer.getLineHeight(SMALL_FONT_ID) + 8;
+  }
+  drawCenteredText(renderer, UI_10_FONT_ID, screenH - 70, "CrossPoint", EpdFontFamily::BOLD);
+
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  renderer.displayBuffer(kSleepClean);
+}
+
+void SleepActivity::renderDashboardSleepScreen() const {
+  loadSleepInfoIfEnabled(/*force=*/true);
+  ReaderUtils::applyOrientation(renderer, sleepInfoOrientation());
+  renderer.clearScreen();
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+
+  renderer.drawRect(16, 16, screenW - 32, screenH - 32, 2, true);
+
+  const int contentW = screenW - 120;
+  int y = 70;
+
+  if (!infoTitle.empty()) {
+    const std::string title = renderer.truncatedText(UI_10_FONT_ID, infoTitle.c_str(), contentW, EpdFontFamily::BOLD);
+    drawCenteredText(renderer, UI_10_FONT_ID, y, title, EpdFontFamily::BOLD);
+    y += renderer.getLineHeight(UI_10_FONT_ID) + 6;
+    if (!infoAuthor.empty()) {
+      drawCenteredText(renderer, SMALL_FONT_ID, y, renderer.truncatedText(SMALL_FONT_ID, infoAuthor.c_str(), contentW));
+    }
+  } else {
+    drawCenteredText(renderer, UI_10_FONT_ID, y, "CrossPoint", EpdFontFamily::BOLD);
+  }
+
+  // Centerpiece: oversized percent in block numerals.
+  const int pct = infoProgressPct >= 0 ? infoProgressPct : 0;
+  const std::string pctText = std::to_string(pct) + "%";
+  constexpr int digitH = 160;
+  constexpr int digitGap = 18;
+  const int bigW = BigDigits::textWidth(pctText, digitH, digitGap);
+  const int bigX = (screenW - bigW) / 2;
+  const int bigY = screenH / 2 - digitH / 2 - 40;
+  BigDigits::drawText(
+      pctText, bigX, bigY, digitH, digitGap,
+      [this](const int x, const int yy, const int w, const int h) { renderer.fillRect(x, yy, w, h, true); });
+  drawCenteredText(renderer, SMALL_FONT_ID, bigY + digitH + 18, "COMPLETE");
+
+  int rowY = bigY + digitH + 60;
+  // Framed progress bar.
+  const int barW = contentW;
+  const int barX = (screenW - barW) / 2;
+  renderer.drawRect(barX, rowY, barW, 12, 1, true);
+  renderer.fillRect(barX, rowY, barW * pct / 100, 12, true);
+  rowY += 34;
+  if (infoMinutesLeft >= 0) {
+    drawCenteredText(renderer, SMALL_FONT_ID, rowY, "~" + ReadingStats::formatDuration(infoMinutesLeft) + " left");
+    rowY += renderer.getLineHeight(SMALL_FONT_ID) + 10;
+  }
+
+  if (infoLifetimePages > 0) {
+    const int statsY = screenH - 130;
+    renderer.fillRect(60, statsY, screenW - 120, 1, true);
+    drawCenteredText(renderer, SMALL_FONT_ID, statsY + 14,
+                     "Today " + ReadingStats::formatDuration(infoSessionMin < 0 ? 0 : infoSessionMin) + " · " +
+                         std::to_string(infoSessionPages) + " pages   |   All time " +
+                         ReadingStats::formatDuration(infoLifetimeMin));
+  }
+  drawCenteredText(renderer, UI_10_FONT_ID, screenH - 70, "CrossPoint", EpdFontFamily::BOLD);
+
+  renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   renderer.displayBuffer(kSleepClean);
 }

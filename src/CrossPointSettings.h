@@ -27,6 +27,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     QUICK_RESUME = 6,
     TRANSPARENT_CUSTOM = 7,
     COVER_TRANSPARENT = 8,
+    // Typographic full-screen modes (no wallpaper): fine-press title page / big-numeral dashboard.
+    FRONTISPIECE = 9,
+    DASHBOARD = 10,
     SLEEP_SCREEN_MODE_COUNT
   };
   enum SLEEP_SCREEN_COVER_MODE { FIT = 0, CROP = 1, SLEEP_SCREEN_COVER_MODE_COUNT };
@@ -35,6 +38,26 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     BLACK_AND_WHITE = 1,
     INVERTED_BLACK_AND_WHITE = 2,
     SLEEP_SCREEN_COVER_FILTER_COUNT
+  };
+  // Optional "now reading" info pane on image sleep screens. Title + author always show; the metric
+  // line(s) and their chapter/book reference are configured separately.
+  enum SLEEP_INFO_PANE { SLEEP_INFO_PANE_OFF = 0, SLEEP_INFO_PANE_ON = 1, SLEEP_INFO_PANE_COUNT };
+  enum SLEEP_INFO_CONTENT { SLEEP_INFO_PAGES = 0, SLEEP_INFO_TIME = 1, SLEEP_INFO_BOTH = 2, SLEEP_INFO_CONTENT_COUNT };
+  enum SLEEP_INFO_REFERENCE { SLEEP_INFO_REF_CHAPTER = 0, SLEEP_INFO_REF_BOOK = 1, SLEEP_INFO_REFERENCE_COUNT };
+  // Second line of the pane: the book's author, or the current chapter's title.
+  enum SLEEP_INFO_SECONDARY {
+    SLEEP_INFO_SECONDARY_AUTHOR = 0,
+    SLEEP_INFO_SECONDARY_CHAPTER = 1,
+    SLEEP_INFO_SECONDARY_COUNT
+  };
+  enum SLEEP_INFO_PANE_POSITION { SLEEP_INFO_PANE_BOTTOM = 0, SLEEP_INFO_PANE_TOP = 1, SLEEP_INFO_PANE_POSITION_COUNT };
+  // Rotation for the sleep info band and typographic sleep modes. Independent of the reader
+  // orientation: wallpaper art has its own orientation (e.g. landscape art, portrait reading).
+  enum SLEEP_INFO_ROTATION {
+    SLEEP_INFO_ROT_PORTRAIT = 0,
+    SLEEP_INFO_ROT_LANDSCAPE_CW = 1,
+    SLEEP_INFO_ROT_LANDSCAPE_CCW = 2,
+    SLEEP_INFO_ROTATION_COUNT
   };
   enum STATUS_BAR_PROGRESS_BAR {
     BOOK_PROGRESS = 0,
@@ -267,6 +290,17 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sleepScreenCoverMode = FIT;
   // Sleep screen cover filter
   uint8_t sleepScreenCoverFilter = NO_FILTER;
+  // "Now reading" info pane on image sleep screens (off by default).
+  uint8_t sleepInfoPane = SLEEP_INFO_PANE_OFF;
+  // Which metric line(s) the pane shows, and whether they refer to the chapter or the whole book.
+  uint8_t sleepInfoContent = SLEEP_INFO_PAGES;
+  uint8_t sleepInfoReference = SLEEP_INFO_REF_CHAPTER;
+  // Whether the pane's second line is the author or the current chapter title.
+  uint8_t sleepInfoSecondary = SLEEP_INFO_SECONDARY_AUTHOR;
+  // Where the info pane sits on the screen (SLEEP_INFO_PANE_POSITION).
+  uint8_t sleepInfoPanePosition = SLEEP_INFO_PANE_BOTTOM;
+  // Rotation of sleep info / typographic sleep screens (SLEEP_INFO_ROTATION).
+  uint8_t sleepInfoRotation = SLEEP_INFO_ROT_PORTRAIT;
   // Status bar settings
   uint8_t statusBarChapterPageCount = 1;
   uint8_t statusBarBookProgressPercentage = 1;

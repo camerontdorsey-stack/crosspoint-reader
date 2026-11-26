@@ -20,6 +20,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     values[CrossPointSettings::QUICK_RESUME] = StrId::STR_QUICK_RESUME;
     values[CrossPointSettings::TRANSPARENT_CUSTOM] = StrId::STR_TRANSPARENT;
     values[CrossPointSettings::COVER_TRANSPARENT] = StrId::STR_COVER_TRANSPARENT;
+    values[CrossPointSettings::FRONTISPIECE] = StrId::STR_FRONTISPIECE;
+    values[CrossPointSettings::DASHBOARD] = StrId::STR_DASHBOARD;
     return values;
   }();
   static constexpr auto STATUS_BAR_CLOCK_VALUES = [] {
@@ -39,6 +41,20 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(StrId::STR_SLEEP_COVER_FILTER, &CrossPointSettings::sleepScreenCoverFilter,
                          {StrId::STR_NONE_OPT, StrId::STR_FILTER_CONTRAST, StrId::STR_INVERTED},
                          "sleepScreenCoverFilter", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Toggle(StrId::STR_SLEEP_INFO_PANE, &CrossPointSettings::sleepInfoPane, "sleepInfoPane",
+                           StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_SLEEP_INFO_CONTENT, &CrossPointSettings::sleepInfoContent,
+                         {StrId::STR_PAGES, StrId::STR_TIME, StrId::STR_BOTH}, "sleepInfoContent",
+                         StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_SLEEP_INFO_REFERENCE, &CrossPointSettings::sleepInfoReference,
+                         {StrId::STR_CHAPTER, StrId::STR_BOOK}, "sleepInfoReference", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_SLEEP_INFO_SECONDARY, &CrossPointSettings::sleepInfoSecondary,
+                         {StrId::STR_AUTHOR, StrId::STR_CHAPTER}, "sleepInfoSecondary", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_SLEEP_INFO_POSITION, &CrossPointSettings::sleepInfoPanePosition,
+                         {StrId::STR_BOTTOM, StrId::STR_TOP}, "sleepInfoPanePosition", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Enum(StrId::STR_SLEEP_INFO_ROTATION, &CrossPointSettings::sleepInfoRotation,
+                         {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_LANDSCAPE_CCW}, "sleepInfoRotation",
+                         StrId::STR_CAT_DISPLAY));
   emit(SettingInfo::Enum(StrId::STR_QUICK_RESUME_TIMEOUT, &CrossPointSettings::quickResumeSleepScreen,
                          {StrId::STR_STATE_OFF, StrId::STR_STATE_ON}, "quickResumeSleepScreen",
                          StrId::STR_CAT_DISPLAY));
