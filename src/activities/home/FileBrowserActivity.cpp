@@ -13,6 +13,7 @@
 #include "ClippingStore.h"
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
+#include "LetterJump.h"
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/ConfirmationActivity.h"
@@ -309,6 +310,19 @@ bool FileBrowserActivity::removeDirFile(const std::string& fullPath) {
   }
 
   return true;
+}
+
+void FileBrowserActivity::navigateButtons() {
+  buttonNavigator.onNextPress([this] { moveSelectionTo(ButtonNavigator::nextIndex(nav.selected, listCount())); });
+  buttonNavigator.onPreviousPress(
+      [this] { moveSelectionTo(ButtonNavigator::previousIndex(nav.selected, listCount())); });
+  // Relies on files being sorted by name (FsHelpers::sortFileList in loadFiles()).
+  buttonNavigator.onNextContinuous([this] {
+    if (!files.empty()) moveSelectionTo(static_cast<int>(LetterJump::jump(files, nav.selected, true)));
+  });
+  buttonNavigator.onPreviousContinuous([this] {
+    if (!files.empty()) moveSelectionTo(static_cast<int>(LetterJump::jump(files, nav.selected, false)));
+  });
 }
 
 void FileBrowserActivity::activateIndex(const int index) {

@@ -66,6 +66,8 @@ class FileBrowserActivity final : public UiListActivity {
   void drawChrome() override;
   void drawFooter() override;
   void activateSelected();
+  // Press steps one entry; hold scrubs by starting-letter group (LetterJump.h) instead of by page.
+  void navigateButtons() override;
 
   // Data loading
   void loadFiles();
