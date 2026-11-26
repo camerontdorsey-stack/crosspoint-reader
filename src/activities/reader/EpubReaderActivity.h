@@ -18,6 +18,7 @@
 #include "ProgressMapper.h"
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
+#include "ReadingEstimate.h"
 #include "components/OptionPopup.h"
 
 class EpubReaderActivity final : public ReaderActivity {
@@ -34,6 +35,20 @@ class EpubReaderActivity final : public ReaderActivity {
   std::optional<uint32_t> pendingOffsetJump;
   unsigned long lastPageTurnTime = 0UL;
   unsigned long pageTurnDuration = 0UL;
+  // Reading-speed estimate for the status-bar "time left" feature. We sample the wall-clock gap between
+  // consecutive forward page turns and keep an exponential moving average of ms-per-page. Held in RAM only
+  // (resets each session) — cheap, and avoids SD writes on the hot page-turn path.
+  unsigned long lastForwardTurnTime = 0UL;
+  float msPerPageEma = 0.0f;
+  uint16_t readingSpeedSamples = 0;
+  // Warm-up window: the first few in-content samples are buffered and the average is seeded from their
+  // median, so an odd page at the very start can't anchor the estimate to a bad baseline.
+  float warmupSamples[ReadingEstimate::WARMUP_SAMPLES] = {};
+  uint8_t warmupCount = 0;
+  bool speedWarmedUp = false;
+  // First spine index of the main text (from the EPUB's "start of text" landmark). Pages before it —
+  // cover, title, copyright, TOC — are skipped when sampling reading speed (fast-clicked front matter).
+  int bodyStartSpine = 0;
   int8_t pendingManualTurn = 0;
   bool pendingManualTurnTouch = false;
   bool pendingPercentJump = false;
@@ -255,6 +270,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void render(RenderLock&& lock) override;
 
   bool pageTurn(bool isForward) override;
+  void recordPageTurn(bool isForwardTurn);
   bool skipPages(int amount) override;
   bool remoteShortcut(bool readerMenu) override;
   bool isAtEndOfBook() const override;

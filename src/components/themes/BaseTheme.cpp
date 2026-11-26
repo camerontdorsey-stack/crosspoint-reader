@@ -809,7 +809,8 @@ void BaseTheme::fillPopupProgress(const GfxRenderer& renderer, const Rect& layou
 
 void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, const int currentPage,
                               const int pageCount, std::string title, const int paddingBottom, const int textYOffset,
-                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated) {
+                              const bool fillMargin, const bool isPageBookmarked, const bool pageCountEstimated,
+                              const int minutesLeft) {
   auto metrics = UITheme::getInstance().getMetrics();
   int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
   renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
@@ -914,6 +915,16 @@ void BaseTheme::drawStatusBar(GfxRenderer& renderer, const float bookProgress, c
       }
       renderer.drawText(SMALL_FONT_ID, clockX, textY, timeBuf);
     }
+  }
+
+  // Draw estimated reading time remaining ("~8m"), to the left of the clock/progress cluster.
+  if (minutesLeft >= 0) {
+    char timeLeftBuf[16];
+    snprintf(timeLeftBuf, sizeof(timeLeftBuf), "~%dm", minutesLeft);
+    const int timeLeftWidth = renderer.getTextWidth(SMALL_FONT_ID, timeLeftBuf);
+    const int timeLeftX = rightClusterX - rightClusterWidth - (rightClusterWidth > 0 ? 10 : 0) - timeLeftWidth;
+    renderer.drawText(SMALL_FONT_ID, timeLeftX, textY, timeLeftBuf);
+    rightClusterWidth += timeLeftWidth + 10;
   }
 
   // Draw Bookmark
