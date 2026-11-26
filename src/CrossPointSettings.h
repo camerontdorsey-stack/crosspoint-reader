@@ -80,6 +80,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     TIME_LEFT_BOOK = 2,
     STATUS_BAR_TIME_LEFT_COUNT
   };
+  // Scope of the status-bar page counter: the current chapter's real pages, or an estimated
+  // position within the whole book (extrapolated; see BookPages.h).
+  enum PAGE_COUNT_SCOPE { PAGE_COUNT_CHAPTER = 0, PAGE_COUNT_BOOK = 1, PAGE_COUNT_SCOPE_COUNT };
   enum XTC_STATUS_BAR_MODE {
     XTC_STATUS_BAR_HIDE = 0,
     XTC_STATUS_BAR_BOTTOM = 1,
@@ -303,6 +306,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t sleepInfoRotation = SLEEP_INFO_ROT_PORTRAIT;
   // Status bar settings
   uint8_t statusBarChapterPageCount = 1;
+  uint8_t statusBarPageCountScope = PAGE_COUNT_CHAPTER;
   uint8_t statusBarBookProgressPercentage = 1;
   uint8_t statusBarProgressBar = HIDE_PROGRESS;
   uint8_t statusBarProgressBarThickness = PROGRESS_BAR_NORMAL;

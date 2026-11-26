@@ -25,6 +25,7 @@
 #include <limits>
 
 #include "../../util/BookmarkFile.h"
+#include "BookPages.h"
 #include "BookmarkEntry.h"
 #include "ChapterBuildGate.h"
 #include "ClipSelectionActivity.h"
@@ -2549,8 +2550,23 @@ void EpubReaderActivity::renderStatusBar() const {
     minutesLeft = ReadingEstimate::minutesLeft(msPerPageEma, pagesLeft);
   }
 
-  GUI.drawStatusBar(renderer, bookProgress, currentPage, pageCount, title, 0, textYOffset, true, currentPageBookmarked,
-                    section ? section->isBuilding() : false, minutesLeft);
+  // Page Count Scope = Book: show an estimated whole-book position, extrapolated from this chapter's
+  // pages and its share of the book's bytes; chapter pages whenever no sane estimate exists.
+  int displayPage = currentPage;
+  int displayPageCount = static_cast<int>(pageCount);
+  if (epub && SETTINGS.statusBarPageCountScope == CrossPointSettings::PAGE_COUNT_BOOK) {
+    const float chapterSpan =
+        epub->calculateProgress(currentSpineIndex, 1.0f) - epub->calculateProgress(currentSpineIndex, 0.0f);
+    const int bookPageCount = BookPages::estimateBookPageCount(static_cast<int>(pageCount), chapterSpan);
+    const int bookPage = BookPages::estimateBookPage(bookProgress, bookPageCount);
+    if (bookPageCount > 0 && bookPage > 0) {
+      displayPage = bookPage;
+      displayPageCount = bookPageCount;
+    }
+  }
+
+  GUI.drawStatusBar(renderer, bookProgress, displayPage, displayPageCount, title, 0, textYOffset, true,
+                    currentPageBookmarked, section ? section->isBuilding() : false, minutesLeft);
 }
 
 // ---------------------------------------------------------------------------
