@@ -128,9 +128,12 @@ class EpubReaderActivity final : public ReaderActivity {
     int spineIndex;
     int pageNumber;
   };
-  static constexpr int MAX_FOOTNOTE_DEPTH = 3;
-  SavedPosition savedPositions[MAX_FOOTNOTE_DEPTH] = {};
-  int footnoteDepth = 0;
+  // Jump-back stack: positions saved before footnote/link, chapter, percent and bookmark
+  // jumps. Short-press Back unwinds it newest first; when full the oldest entry is dropped.
+  static constexpr int MAX_JUMP_DEPTH = 6;
+  SavedPosition savedPositions[MAX_JUMP_DEPTH] = {};
+  int jumpDepth = 0;
+  void pushCurrentPosition();
   // The back-stack outlives the reader (sleep, home) in links.bin so Back
   // still returns to where a followed link was tapped.
   void saveLinkStack() const;
